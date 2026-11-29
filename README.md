@@ -1,30 +1,16 @@
-# ISOM 3360: Hong Kong Temperature Prediction
+# Hong Kong Temperature Prediction — RF Track
 
-This repository contains the original Random Forest baseline, the newer isolated Chris RF evaluation track, the four-member model suite, hourly benchmark code, and the supporting XGBoost project. The original `random_forest_models.py` and `polymarket_backtest.py` remain unchanged as baseline evidence.
+The primary implementation is the HKO-augmented Random Forest in `ISOM 3360/ISOM3360_RF_HKO/`. It predicts daily maximum temperature using historical HKO features plus the latest official forecast issued before the target day. The original model remains preserved separately. Run commands from the repository root.
 
-## 60-second teacher fast track
+## Current model: HKO-augmented Random Forest
 
-From the repository root, with the environment activated, run the baseline and Chris RF scripts against the checked-in data:
+The daily HKO-informed RF improved the canonical holdout RMSE from 1.6978 °C to 1.4711 °C. See [canonical results](#canonical-metrics) and the [implementation folder](<ISOM 3360/ISOM3360_RF_HKO/>).
 
-```bash
-python "ISOM 3360/random_forest_models.py"
-python "ISOM 3360/polymarket_backtest.py"
-python "ISOM 3360/ISOM3360_RF_Chris/rf_daily.py"
-python "ISOM 3360/ISOM3360_RF_Chris/rf_walkforward.py"
-python "ISOM 3360/ISOM3360_RF_Chris/rf_backtest.py"
-```
-
-The baseline scripts print model scores and buy/sell P&L. Chris's scripts generate daily, walk-forward, and backtest evidence; tuning and monthly refits can take longer than 60 seconds. They do not require the large hourly HKO archive.
-
-## Environment
-
-Python 3.12 is the tested runtime. From the repository root:
+### Setup and run
 
 ```bash
 python -m venv .venv
 ```
-
-Activate the environment for your shell:
 
 ```text
 PowerShell: .\.venv\Scripts\Activate.ps1
@@ -35,136 +21,111 @@ macOS/Linux: source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-The `.venv` is local and ignored by Git.
+Before the first run, prepare the HKO forecast feature as described in [Inputs and refresh](#inputs-and-refresh). Then run the canonical daily evaluation:
 
-## Transparent replication guide: Steps 1–10
+```bash
+python "ISOM 3360/ISOM3360_RF_HKO/rf_daily.py" --test-end 2026-11-23
+python "ISOM 3360/ISOM3360_RF_HKO/rf_walkforward.py" --test-end 2026-11-23
+python "ISOM 3360/ISOM3360_RF_HKO/rf_backtest.py" --test-end 2026-11-23
+```
 
-Run commands from the repository root unless a step says otherwise.
+## Inputs and refresh
 
-### Step 1: Set up Python
-
-Create and activate `.venv` and install `requirements.txt` using the commands above.
-
-### Step 2: Refresh HKO daily data and build features
+The daily RF reads `ISOM 3360/Storage/HKO/processed/hko_training_set.csv`. To rebuild the daily HKO training data and clean its predictors:
 
 ```bash
 python "ISOM 3360/hko_build_training_set.py"
-```
-
-The builder caches 13 monthly HKO CSV series under `ISOM 3360/Storage/HKO/raw_hko/` and writes observations and lagged features under `ISOM 3360/Storage/HKO/processed/`. The checked monthly series end on 2026-10-31; the Daily Extract fills through 2026-11-25. Recent King's Park inputs stay blank until HKO publishes them.
-
-### Step 3: Clean the training set
-
-```bash
 python "ISOM 3360/cleaning.py"
 ```
 
-Correlations use available observations. VIF and Lasso use complete predictor rows, and rows with missing selected predictors are excluded from the cleaned modeling file.
-
-### Step 4: Refresh Polymarket source files
-
-This step requires network access.
+To refresh Polymarket markets and settlements (network access required):
 
 ```bash
 python "ISOM 3360/polymarket_hk_temp_scraper.py"
-```
-
-### Step 5: Clean Polymarket markets, prices, and settlements
-
-```bash
 python "ISOM 3360/clean_pm_data.py"
 ```
 
-### Step 6: Run the preserved Step 5a baseline model
-
-```bash
-python "ISOM 3360/random_forest_models.py"
-```
-
-This evaluates the continuous maximum-temperature model and 1-degree cutoff classifiers. Results are saved under `ISOM 3360/RESULT/`.
-
-### Step 7: Run the preserved Step 6a baseline backtest
-
-```bash
-python "ISOM 3360/polymarket_backtest.py"
-```
-
-The backtest saves its trade ledger and summary under `ISOM 3360/RESULT/backtest/`. It counts repeated hourly quotes; its total P&L is not a capital-weighted portfolio return.
-
-### Step 8: Run Chris's daily RF, walk-forward, and backtest
-
-To refresh 10-minute prices (network required), then run the evaluations:
+The RF backtest reads cleaned markets and the 10-minute price history at `ISOM 3360/Storage/PM/pm_price_10min.csv`. Refresh that history with:
 
 ```bash
 python "ISOM 3360/hourly_benchmark_code/fetch_pm_10min.py" "ISOM 3360/Storage/PM/cleaned/pm_markets_cleaned.csv" "ISOM 3360/Storage/PM/pm_price_10min.csv"
-python "ISOM 3360/ISOM3360_RF_Chris/rf_daily.py"
-python "ISOM 3360/ISOM3360_RF_Chris/rf_walkforward.py"
-python "ISOM 3360/ISOM3360_RF_Chris/rf_backtest.py"
 ```
 
-The split is train through 2022, validation 2023, and test 2024 onward. CSV evidence is saved under `ISOM 3360/ISOM3360_RF_Chris/out/`. The 10-minute price file occupies 43,615,659 bytes in Git (44,583,636 bytes in this Windows checkout). Walk-forward probabilities use the tuned validation sigma. The backtest uses the latest 10-minute price at or before 00:10; without that file it falls back to hourly prices with a 70-minute lag.
+The RF track can fall back to cleaned hourly prices when the 10-minute file is unavailable. The backtest summary records which source it used; canonical runs should report `10min`.
 
-### Step 9: Prepare the hourly HKO dataset and run the hourly RF
+The HKO-augmented RF uses the latest official maximum-temperature forecast issued strictly before midnight on each target date. The daily RF requires the parsed daily forecast file. Fetch and parse the historical bulletin archive once from the repository root:
 
-Obtain `hourly_frame.csv` and `daily_table.csv` from the team's hourly HKO pipeline, or build them with the commands below. The multi-year archive is large and excluded from Git.
+```bash
+python "ISOM 3360/hourly_benchmark_code/fetch_flw.py" 20200101 20261123 "ISOM 3360/ISOM3360_RF_HKO/out/hko_flw_raw"
+python "ISOM 3360/ISOM3360_RF_HKO/build_hko_daily_forecasts.py"
+```
+
+The raw bulletin cache is ignored by Git. Forecast coverage starts in 2020; earlier training rows are missing the HKO feature and are median-imputed by the RF pipeline.
+
+## Reproduce the daily RF results
+
+`rf_daily.py` trains through 2022, selects hyperparameters on 2023 validation data, and evaluates 2024 onward. The default cutoff, `--test-end 2026-11-23`, reproduces the 1,058-day date window in [HK_Temp_Model_Suite.xlsx](HK_Temp_Model_Suite.xlsx). Pass `--test-end none` to each evaluation script to include every available 2024+ row in the live checkout.
+
+```bash
+python "ISOM 3360/ISOM3360_RF_HKO/rf_daily.py" --test-end none
+python "ISOM 3360/ISOM3360_RF_HKO/rf_walkforward.py" --test-end none
+python "ISOM 3360/ISOM3360_RF_HKO/rf_backtest.py" --test-end none
+```
+
+The default RF uses 22 selected features, 100 trees, `max_features=0.7`, `min_samples_leaf=3`, and `random_state=42`. Its 2023 validation residual sigma is estimated independently from the tuned model's sigma. Daily predictions include `rf_default`, `rf_tuned`, and `rf_hko`; the HKO variant adds the official forecast as a feature and selects hyperparameters against 2023 validation RMSE. The walk-forward model refits monthly using only observations before each test month; run it after `rf_daily.py`.
+
+### Canonical metrics
+
+Daily metrics below use the 2024-01-01 through 2026-11-23 test window. P&L is per share; the confidence interval is a 5,000-draw day-block bootstrap with `seed=0`.
+
+| Model | Test days | RMSE (°C) | MAE (°C) | Bracket log-loss | First-signal P&L (95% CI) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RF default | 1,058 | 1.6978 | 1.3396 | 1.9617 | +4.58 (-14.92, +24.61) |
+| RF validation-tuned | 1,058 | 1.7013 | 1.3494 | 1.9646 | +5.80 (-13.37, +25.42) |
+| RF with HKO forecast | 1,058 | 1.4711 | 1.1422 | 1.8203 | +7.65 (-11.99, +27.76) |
+| RF monthly walk-forward | 1,058 | 1.7006 | 1.3465 | 1.9641 | +4.16 (-14.92, +23.51) |
+
+The frozen Excel snapshot ends on 2026-11-23. Newer daily observations are intentionally excluded from these canonical metrics; use `--test-end none` for the live range.
+
+On this same test window, adding the eligible HKO forecast reduced daily RF RMSE from 1.6978 °C to 1.4711 °C and bracket log-loss from 1.9617 to 1.8203. The selected HKO model used 300 trees, `max_features=1.0`, and `min_samples_leaf=1`. The archive provided an HKO forecast for 361/365 validation days and 1,035/1,058 test days; missing forecasts are median-imputed. The workbook's hourly results are a different task and granularity, so their hourly metrics should not be compared directly with these daily scores.
+
+## Backtest configuration and outputs
+
+Run `rf_backtest.py` after the daily and walk-forward scripts. For daily forecasts it compares the model probabilities with the latest 10-minute market prices at or before 00:10 HKT. It uses `FEE = 0.05`, `MIN_EDGE = 0.05`, accepts prices in `[0.01, 0.99]`, and excludes 2026-03-13, 2026-03-14, 2026-05-18, and 2026-05-19. Trade ledgers keep all qualifying quotes; the first-signal ledger deduplicates by date, bracket, and side. Confidence intervals resample daily total P&L.
+
+Each run replaces the generated evidence under `ISOM 3360/ISOM3360_RF_HKO/out/`:
+
+```text
+out/
+├── daily/
+│   ├── hko_daily_forecasts.csv
+│   ├── daily_test_predictions.csv
+│   ├── daily_val_predictions.csv
+│   ├── daily_final_settings.csv
+│   └── daily_leaderboard.csv
+├── backtest/
+│   ├── rf_backtest_summary.csv
+│   ├── rf_backtest_trades.csv
+│   └── rf_backtest_first_signal_trades.csv
+├── rf_walkforward_test_predictions.csv
+├── rf_walkforward_metrics.csv
+└── rf_walkforward_drift.csv
+```
+
+Summary CSVs record the selected `test_end` and `n_test_days`. The backtest summary also records `price_source` (`10min` or `hourly_fallback`) and the price lag.
+
+## Hourly RF extension audit trail
+
+`ISOM 3360/ISOM3360_RF_HKO/rf_hourly.py` uses the shared 39 intraday features in `ISOM 3360/ISOM3360_XGBoost_for_repo/ISOM 3360/xgb_features.py`. It requires `hourly_frame.csv` and `daily_table.csv`, built from HKO's multi-year raw hourly archive. The raw archive is multi-GB and excluded from Git; do not commit it or the locally generated tables.
+
+If either table is missing, `rf_hourly.py` exits cleanly and prints the rebuild commands. Verified hourly RF results are documented in [HK_Temp_Model_Suite.xlsx](HK_Temp_Model_Suite.xlsx), tabs B1–B5: **64.8% bracket hit rate, 1.003 log-loss, and +3.97 first-signal P&L**. To rebuild from the repository root:
 
 ```bash
 python "ISOM 3360/ISOM3360_XGBoost_for_repo/ISOM 3360/hko_hourly_scraper.py" 2020-07-01 2026-11-25 "ISOM 3360/ISOM3360_XGBoost_for_repo/ISOM 3360/Storage/HKO/hourly/archive"
 python "ISOM 3360/ISOM3360_XGBoost_for_repo/ISOM 3360/xgb_build_hourly_dataset.py"
-python "ISOM 3360/ISOM3360_RF_Chris/rf_hourly.py"
+python "ISOM 3360/ISOM3360_RF_HKO/rf_hourly.py"
 ```
 
-The derived tables can be tracked; do not commit the archive.
+## Archived baseline
 
-### Step 10: Run the full hourly benchmark and model-suite reports
-
-After Step 9, fetch the full 20200101–20261123 bulletin range for `suite_upgrades.py` retraining. The checked-in `HK_Temp_Hourly_Benchmarks.xlsx` already stores parsed bulletins; reproducing that evidence alone does not require the download.
-
-```bash
-python "ISOM 3360/hourly_benchmark_code/fetch_flw.py" 20200101 20261123 "ISOM 3360/hourly_benchmark_code/flw_raw"
-python "ISOM 3360/hourly_benchmark_code/fetch_pm_10min.py" "ISOM 3360/Storage/PM/cleaned/pm_markets_cleaned.csv" "ISOM 3360/hourly_benchmark_code/pm_price_10min.csv"
-python "ISOM 3360/hourly_benchmark_code/benchmarks.py"
-python "ISOM 3360/hourly_benchmark_code/score.py"
-python "ISOM 3360/hourly_benchmark_code/report.py"
-python "ISOM 3360/model_suite_code/suite_daily.py"
-python "ISOM 3360/model_suite_code/suite_hourly.py"
-python "ISOM 3360/model_suite_code/suite_upgrades.py"
-python "ISOM 3360/model_suite_code/suite_excel.py"
-```
-
-The benchmark and full suite require the hourly frame, forecast bulletin archive, cleaned PM markets, and 10-minute prices. They currently read the price file from `hourly_benchmark_code/`, unlike Chris's backtest in Step 8.
-
-## Evidence map
-
-| Evidence | Purpose | Location |
-| --- | --- | --- |
-| Step 5a baseline model | Original RF regression and cutoff-classifier implementation | `ISOM 3360/random_forest_models.py` |
-| Progress-report RF copy | Identical preserved copy of the original baseline | `ISOM 3360/old ver.py` |
-| Step 6a baseline backtest | Original RF probability/market backtest | `ISOM 3360/polymarket_backtest.py` |
-| Chris RF extraction | RF-only shared helpers, daily, walk-forward, hourly, and backtest scripts | `ISOM 3360/ISOM3360_RF_Chris/` |
-| Full member model suite | Shared daily/hourly models and upgrades | `ISOM 3360/model_suite_code/` |
-| Hourly benchmark | HKO, Polymarket, and XGBoost benchmark/report scripts | `ISOM 3360/hourly_benchmark_code/` |
-| XGBoost project | Hourly features, scraper, model, and archived prediction artifacts | `ISOM 3360/ISOM3360_XGBoost_for_repo/` |
-| Canonical daily data | HKO observations and lagged training set | `ISOM 3360/Storage/HKO/processed/` |
-| Checked-in workbooks | Model-suite and hourly-benchmark results | `HK_Temp_Model_Suite.xlsx`, `HK_Temp_Hourly_Benchmarks.xlsx` |
-
-All scripts derive project paths from `__file__`; no `/home/claude/...` paths are required. The baseline source files and `.github/workflows/daily-data-update.yml` are retained.
-
-## Chris RF results from this checkout
-
-| Run | Test rows/days | RMSE (°C) | MAE (°C) | Bracket log-loss | P&L |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Step 5a baseline RF | 1,036 | 1.7024 | 1.3429 | Per-cutoff in `rf_metrics.csv` | — |
-| RF daily, original settings | 1,060 | 1.6980 | 1.3405 | 1.9616 | +4.58 |
-| RF daily, validation-tuned | 1,060 | 1.7018 | 1.3506 | 1.9647 | +5.80 |
-| RF monthly walk-forward | 1,060 | 1.7009 | 1.3475 | 1.9641 | +4.16 |
-
-The live checkout's 1,060 test days include November 24–25, two more than the workbook's frozen 1,058-day snapshot ending 2026-11-23.
-
-The baseline cleaned test covers 2024-01-01 through 2026-11-01. The isolated daily RF covers 2024-01-01 through 2026-11-25; its input pipeline imputes predictor gaps, while the baseline cleaner excludes 24 incomplete recent rows. Validation tuning did not improve the daily test RMSE.
-
-The isolated RF backtest P&L is per share over 233 market days, using 10-minute prices at or before 00:10. The tuned model's 870 first-signal trades have a 95% bootstrap range of -13.37 to +25.42, so the positive total is not evidence of a reliable edge. The preserved Step 6a backtest reported +46.91 across 27,850 trades from 55,300 hourly quote rows at a 3-cent threshold; repeated quotes mean this is not portfolio return.
-
-## Optional Hourly Extension
-
-The team's hourly HKO pipeline provides `hourly_frame.csv` and `daily_table.csv` for running the hourly RF locally. For verified hourly RF results, see tabs B1–B5 in [HK_Temp_Model_Suite.xlsx](HK_Temp_Model_Suite.xlsx): 64.8% bracket hit rate, 1.003 log-loss, and +3.97 first-signal P&L.
+The original Step 5a model and Step 6a Polymarket backtest remain unchanged at `ISOM 3360/random_forest_models.py` and `ISOM 3360/polymarket_backtest.py`. The progress-report RF snapshot is also copied to `ISOM 3360/ISOM3360_RF_Old/old ver.py`; the original root-level `ISOM 3360/old ver.py` remains unchanged. Use the root-level original script when running the legacy baseline so its data paths resolve as intended.

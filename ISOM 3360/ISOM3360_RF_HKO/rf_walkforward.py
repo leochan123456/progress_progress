@@ -1,4 +1,5 @@
-"""Evaluate monthly walk-forward refits of Chris's day-ahead Random Forest."""
+"""Evaluate monthly walk-forward refits of the day-ahead Random Forest."""
+import argparse
 import os
 
 import numpy as np
@@ -13,12 +14,16 @@ Y = "target_max_temp_c"
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    C.add_test_end_argument(parser)
+    args = parser.parse_args()
+
     static_path = os.path.join(C.DAILY_OUT, "daily_test_predictions.csv")
     settings_path = os.path.join(C.DAILY_OUT, "daily_final_settings.csv")
     C.ensure_files(C.TRAINING_SET, static_path, settings_path)
     data = pd.read_csv(C.TRAINING_SET, parse_dates=["date"]).dropna(subset=[Y]).reset_index(drop=True)
     features = [column for column in data.columns if column not in ("date", Y)]
-    test = data[data.date.dt.year >= 2024].copy().reset_index(drop=True)
+    test = C.filter_test_window(data, args.test_end).reset_index(drop=True)
     if test.empty:
         raise ValueError("No 2024+ test rows are available for the walk-forward evaluation.")
 
@@ -58,7 +63,12 @@ def main():
     for name, column in [("static tuned", "rf_tuned"), ("monthly walk-forward", "rf_walkforward")]:
         values = C.SUITE.point_metrics(predictions[column], predictions.actual)
         values["bracket_logloss"] = C.SUITE.gauss_bracket_logloss(predictions[column], sigma, predictions.actual)
-        rows.append({"model": name, **values})
+        rows.append({
+            "model": name,
+            "test_end": C.format_test_end(args.test_end),
+            "n_test_days": int(test.date.nunique()),
+            **values,
+        })
     metrics = pd.DataFrame(rows)
 
     annual = []
@@ -77,7 +87,8 @@ def main():
     predictions.to_csv(os.path.join(C.OUT, "rf_walkforward_test_predictions.csv"), index=False)
     metrics.to_csv(os.path.join(C.OUT, "rf_walkforward_metrics.csv"), index=False)
     pd.DataFrame(annual).to_csv(os.path.join(C.OUT, "rf_walkforward_drift.csv"), index=False)
-    print(f"\nWalk-forward refits: {len(months)} months")
+    print(f"\nWalk-forward refits: {len(months)} months; "
+          f"test_end={C.format_test_end(args.test_end)}, n={test.date.nunique()}")
     print(metrics.round(4).to_string(index=False))
     print("saved:", C.OUT)
 
