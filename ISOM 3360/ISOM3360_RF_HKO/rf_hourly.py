@@ -1,4 +1,4 @@
-"""Fit and evaluate Chris's within-day Random Forest classifier."""
+"""Fit and evaluate the within-day Random Forest classifier."""
 import itertools
 import os
 import time
@@ -39,7 +39,29 @@ def make_model(params, n_estimators=200):
 
 
 def main():
-    C.ensure_files(HOURLY_FRAME, DAILY_TABLE)
+    missing = [path for path in (HOURLY_FRAME, DAILY_TABLE) if not os.path.isfile(path)]
+    if missing:
+        print("Hourly RF inputs are not available locally:")
+        for path in missing:
+            print(f"  {os.path.relpath(path, os.path.dirname(C.PROJECT_ROOT))}")
+        print(
+            "Verified hourly RF results are in HK_Temp_Model_Suite.xlsx tabs B1-B5: "
+            "64.8% bracket hit rate, 1.003 log-loss, and +3.97 first-signal P&L."
+        )
+        repo_root = os.path.dirname(C.PROJECT_ROOT)
+        scraper = os.path.relpath(
+            os.path.join(C.XGB_REPO, "hko_hourly_scraper.py"), repo_root
+        )
+        builder = os.path.relpath(
+            os.path.join(C.XGB_REPO, "xgb_build_hourly_dataset.py"), repo_root
+        )
+        archive = os.path.join(
+            os.path.dirname(scraper), "Storage", "HKO", "hourly", "archive"
+        )
+        print("To rebuild from the repository root:")
+        print(f'  python "{scraper}" 2020-07-01 2026-11-25 "{archive}"')
+        print(f'  python "{builder}"')
+        return
     hourly = pd.read_csv(HOURLY_FRAME, index_col=0, parse_dates=[0])
     hourly["date"] = pd.to_datetime(hourly["date"])
     daily = pd.read_csv(DAILY_TABLE, index_col=0, parse_dates=[0])

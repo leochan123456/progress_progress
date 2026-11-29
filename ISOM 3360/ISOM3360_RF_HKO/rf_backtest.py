@@ -1,4 +1,5 @@
 """Backtest the daily and, when available, hourly Random Forest probabilities."""
+import argparse
 import os
 
 import numpy as np
@@ -32,6 +33,10 @@ def build_daily_probabilities(predictions, markets, column, sigma):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    C.add_test_end_argument(parser)
+    args = parser.parse_args()
+
     predictions_path = os.path.join(C.DAILY_OUT, "daily_test_predictions.csv")
     walkforward_path = os.path.join(C.OUT, "rf_walkforward_test_predictions.csv")
     settings_path = os.path.join(C.DAILY_OUT, "daily_final_settings.csv")
@@ -40,6 +45,16 @@ def main():
 
     predictions = pd.read_csv(predictions_path, parse_dates=["date"])
     walkforward = pd.read_csv(walkforward_path, parse_dates=["date"])
+    predictions = C.filter_test_window(predictions, args.test_end).reset_index(drop=True)
+    walkforward = C.filter_test_window(walkforward, args.test_end).reset_index(drop=True)
+    if predictions.empty:
+        raise ValueError("No daily RF test predictions remain for the selected --test-end.")
+    if not predictions.date.equals(walkforward.date):
+        raise ValueError("Daily and walk-forward predictions do not cover the same test dates.")
+    test_metadata = {
+        "test_end": C.format_test_end(args.test_end),
+        "n_test_days": int(predictions.date.nunique()),
+    }
     settings = pd.read_csv(settings_path).set_index("version")
     markets = C.SUITE.load_markets()
     prices, lag_minutes, price_source = C.load_prices()
@@ -48,6 +63,7 @@ def main():
     for frame, column, version, label in (
         (predictions, "rf_default", "default", "Chris RF daily (default)"),
         (predictions, "rf_tuned", "tuned", "Chris RF daily (tuned)"),
+        (predictions, "rf_hko", "hko", "Chris RF daily (HKO forecast)"),
         (walkforward, "rf_walkforward", "tuned", "Chris RF monthly walk-forward"),
     ):
         probability_rows = build_daily_probabilities(
@@ -56,7 +72,7 @@ def main():
         trades, first, summary = C.SUITE.backtest(
             probability_rows, prices, markets, lag_minutes, label,
         )
-        summary.update({"price_source": price_source, "lag_minutes": lag_minutes})
+        summary.update({**test_metadata, "price_source": price_source, "lag_minutes": lag_minutes})
         summaries.append(summary)
         first_signals.append(first)
         all_trades.append(trades)
@@ -67,7 +83,7 @@ def main():
         trades, first, summary = C.SUITE.backtest(
             hourly, prices, markets, lag_minutes, "Chris RF hourly (tuned)"
         )
-        summary.update({"price_source": price_source, "lag_minutes": lag_minutes})
+        summary.update({**test_metadata, "price_source": price_source, "lag_minutes": lag_minutes})
         summaries.append(summary)
         first_signals.append(first)
         all_trades.append(trades)
@@ -82,7 +98,8 @@ def main():
         os.path.join(C.BACKTEST_OUT, "rf_backtest_first_signal_trades.csv"), index=False
     )
 
-    print(f"Price source: {price_source}; cutoff lag: {lag_minutes} minutes")
+    print(f"Price source: {price_source}; cutoff lag: {lag_minutes} minutes; "
+          f"test_end={test_metadata['test_end']}; n_test_days={test_metadata['n_test_days']}")
     print(summary_frame.round(4).to_string(index=False))
     print("saved:", C.BACKTEST_OUT)
 
